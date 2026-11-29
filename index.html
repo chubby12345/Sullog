@@ -32,6 +32,8 @@ canvas{width:100%;height:210px;display:block}.hidden{display:none!important}.act
 .notice{font-size:12px;color:var(--muted);line-height:1.55}
 .favorite-bar{display:flex;gap:7px;align-items:end;margin:8px 0}.favorite-bar>div{flex:1}.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:8px}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
 @media(max-width:420px){.drink-row{grid-template-columns:1fr 1fr}.drink-row .remove{width:100%}.grid{grid-template-columns:1fr 1fr}}
+.volume-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:5px}.volume-buttons button{border:1px solid var(--line);background:var(--soft);color:var(--green);border-radius:9px;min-height:44px;padding:6px 3px;font:inherit;font-size:13px;font-weight:650}.volume-buttons small{display:block;font-size:11px;font-weight:400}
+.favorite-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;max-height:260px;overflow-y:auto;color:var(--muted);font-size:12px}.favorite-buttons button{min-height:52px;text-align:left;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--green);padding:8px;font:inherit;overflow-wrap:anywhere}.favorite-buttons strong,.favorite-buttons small{display:block}.favorite-buttons strong{font-size:14px}.favorite-buttons small{margin-top:3px;font-size:11px}
 </style>
 </head>
 <body>
@@ -49,12 +51,13 @@ canvas{width:100%;height:210px;display:block}.hidden{display:none!important}.act
 </div>
 <div class="card">
 <h2>술 추가하기</h2>
-<div class="favorite-bar"><div><label for="favoriteSelect">저장된 술 불러오기</label><select id="favoriteSelect" onchange="loadFavorite()"><option value="">직접 입력 / 저장된 술 선택</option></select></div><button class="btn secondary" style="min-height:43px" onclick="clearDrinkForm()">초기화</button></div>
+<div class="favorite-bar"><div><label>저장된 술 불러오기 · 최근 기록 순</label></div><button class="btn secondary" type="button" onclick="clearDrinkForm()">초기화</button></div><div id="favoriteList" class="favorite-buttons"></div>
 <div class="grid">
 <div><label for="dtype">주종</label><select id="dtype" onchange="applyTypePreset()"></select></div>
 <div><label for="dname">술 이름</label><input id="dname" maxlength="35" placeholder="예: 참이슬"></div>
 <div><label for="abv">도수 (%)</label><input id="abv" type="number" min="0" max="100" step=".1" value="16.5"></div>
 <div><label for="ml">한 잔 용량 (mL)</label><input id="ml" type="number" min="1" step="1" value="50"></div>
+<div class="volume-presets" style="grid-column:1/-1"><span class="muted">잔 용량 빠른 선택 (약 mL)</span><div class="volume-buttons"><button type="button" onclick="setVolume(50)">소주잔<small>50 mL</small></button><button type="button" onclick="setVolume(200)">맥주잔<small>200 mL</small></button><button type="button" onclick="setVolume(500)">생맥주잔<small>500 mL</small></button><button type="button" onclick="setVolume(150)">와인잔<small>150 mL</small></button><button type="button" onclick="setVolume(30)">위스키잔<small>30 mL</small></button><button type="button" onclick="setVolume(200)">막걸리잔<small>200 mL</small></button><button type="button" onclick="setVolume(45)">사케잔<small>45 mL</small></button><button type="button" onclick="setVolume(300)">하이볼잔<small>300 mL</small></button><button type="button" onclick="setVolume(355)">맥주캔<small>355 mL</small></button></div></div>
 <div><label for="qty">마신 잔 수</label><input id="qty" type="number" min=".1" step=".5" value="1"></div>
 </div>
 <div class="summary"><span>이번에 추가할 알코올량</span><span class="big" id="draftTotal">6.2g</span></div>
@@ -132,29 +135,33 @@ function applyTypePreset(){
  updateDraft();
 }
 function clearDrinkForm(){
- document.getElementById('favoriteSelect').value='';
  document.getElementById('dtype').value='소주';applyTypePreset();
  document.getElementById('qty').value=1;document.getElementById('memo').value='';
 }
+function setVolume(ml){document.getElementById('ml').value=ml;updateDraft()}
 function updateDraft(){
  const d={ml:Number(document.getElementById('ml').value),qty:Number(document.getElementById('qty').value),abv:Number(document.getElementById('abv').value)};
  document.getElementById('draftTotal').textContent=(d.ml*d.qty*d.abv/100*.789||0).toFixed(1)+'g';
 }
 ['abv','ml','qty'].forEach(id=>document.getElementById(id).addEventListener('input',updateDraft));
-function refreshFavorites(){
- const sel=document.getElementById('favoriteSelect'),fav=loadFavorites();
- sel.innerHTML='<option value="">직접 입력 / 저장된 술 선택</option>'+fav.map((f,i)=>`<option value="${i}">${esc(f.name)} · ${esc(f.type)} · ${f.abv}% · ${f.ml}mL</option>`).join('');
+function favoriteKey(x){return JSON.stringify([x.type,String(x.name).toLowerCase(),Number(x.abv),Number(x.ml)])}
+function orderedFavorites(){
+ const fav=loadFavorites(), recent=new Map();
+ normalizeEntries(load()).forEach(e=>{const k=favoriteKey(e.drink),t=e.createdAt||e.date||'';if(t>(recent.get(k)||''))recent.set(k,t)});
+ return fav.filter((f,i)=>fav.findIndex(x=>favoriteKey(x)===favoriteKey(f))===i).sort((a,b)=>(recent.get(favoriteKey(b))||'').localeCompare(recent.get(favoriteKey(a))||''));
 }
-function loadFavorite(){
- const i=document.getElementById('favoriteSelect').value;if(i==='')return;
- const f=loadFavorites()[Number(i)];if(!f)return;
+function refreshFavorites(){
+ const el=document.getElementById('favoriteList'),fav=orderedFavorites();el.replaceChildren();
+ if(!fav.length){el.textContent='술을 기록하면 여기에 표시됩니다.';return}
+ fav.forEach(f=>{const b=document.createElement('button');b.type='button';const name=document.createElement('strong');name.textContent=f.name;const detail=document.createElement('small');detail.textContent=f.abv+'% · '+f.ml+'mL · '+f.type;b.append(name,detail);b.addEventListener('click',()=>loadFavorite(f));el.append(b)});
+}
+function loadFavorite(f){
  document.getElementById('dtype').value=f.type;document.getElementById('dname').value=f.name;
  document.getElementById('abv').value=f.abv;document.getElementById('ml').value=f.ml;updateDraft();
 }
 function rememberDrink(d){
- const fav=loadFavorites(),key=x=>[x.type,x.name.toLowerCase(),Number(x.abv),Number(x.ml)].join('|');
- const idx=fav.findIndex(x=>key(x)===key(d));
- if(idx>=0)fav[idx]={...d};else fav.unshift({type:d.type,name:d.name,abv:d.abv,ml:d.ml});
+ const fav=orderedFavorites().filter(x=>favoriteKey(x)!==favoriteKey(d));
+ fav.unshift({type:d.type,name:d.name,abv:d.abv,ml:d.ml});
  saveFavorites(fav.slice(0,100));refreshFavorites();
 }
 function normalizeEntries(entries){
@@ -194,7 +201,7 @@ function renderRecent(){
  if(!entries.length){el.textContent='아직 기록이 없습니다.';return}
  el.innerHTML=entries.map(e=>`<div class="entry"><div class="entry-top"><span>${e.date} · ${esc(e.drink.name)}</span><span>${alcohol(e.drink).toFixed(1)}g</span></div><small>${esc(e.drink.type)} · ${e.drink.qty}잔</small></div>`).join('');
 }
-function deleteEntry(id){if(!confirm('이 술 기록을 삭제할까요?'))return;save(normalizeEntries(load()).filter(e=>e.id!==id));renderDay();renderRecent();renderStats()}
+function deleteEntry(id){if(!confirm('이 술 기록을 삭제할까요?'))return;save(normalizeEntries(load()).filter(e=>e.id!==id));renderDay();renderRecent();refreshFavorites();renderStats()}
 function exportJSON(){
  const data={app:'술로그',version:3,exportedAt:new Date().toISOString(),entries:normalizeEntries(load()),favorites:loadFavorites()};
  download(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'sullog-backup-'+today()+'.json');
