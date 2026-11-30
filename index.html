@@ -45,10 +45,11 @@ canvas{width:100%;height:210px;display:block}.hidden{display:none!important}.act
 </div>
 <section id="recordView">
 <div class="card">
-<h2>음주 날짜 선택</h2>
+<h2>기록 날짜 선택</h2>
 <label for="date">기록할 날짜</label><input id="date" type="date">
 <p class="notice">날짜를 먼저 선택한 뒤 술을 한 종류씩 추가하세요. 추가 버튼을 누르면 즉시 저장됩니다.</p>
 </div>
+<div class="card"><h2>체중 기록</h2><label for="weight">체중 (kg)</label><input id="weight" type="number" inputmode="decimal" min="0.1" step="0.1" placeholder="예: 75.5"><div class="actions" style="margin-top:8px"><button class="btn" onclick="saveWeight()">체중 저장 / 수정</button><button class="btn danger" onclick="deleteWeight()">삭제</button></div><p id="weightStatus" class="notice"></p></div>
 <div class="card">
 <h2>술 추가하기</h2>
 <div class="favorite-bar"><div><label>저장된 술 불러오기 · 최근 기록 순</label></div><button class="btn secondary" type="button" onclick="clearDrinkForm()">초기화</button></div><div id="favoriteList" class="favorite-buttons"></div>
@@ -87,17 +88,23 @@ canvas{width:100%;height:210px;display:block}.hidden{display:none!important}.act
 <div class="metric"><span class="muted">하루 평균 (음주일)</span><b id="avgMetric">0g</b></div>
 </div>
 </div>
-<div class="card"><h2>날짜별 순수 알코올량</h2>
+<div class="card"><h2>날짜별 알코올량 · 체중</h2>
 <label for="referenceLine">하루 비교 기준 (g/일)</label><input id="referenceLine" type="number" min="0" step="1" value="40" onchange="renderStats()">
 <p class="notice">하루 40g은 과거 WHO 자료에서 남성의 저위험 음주 구간으로 인용된 수치를 참고선으로 사용합니다. 현재 WHO가 권고하는 안전 음주량이 아니며, 건강상 위험이 없다는 뜻도 아닙니다. 비교 기준은 필요에 따라 직접 바꿀 수 있습니다.</p>
 <canvas id="chart" width="600" height="240"></canvas>
-<div class="legend"><span><i class="dot" style="background:#39836e"></i>하루 40g 이하</span><span><i class="dot" style="background:#c94f45"></i>40g 초과분</span></div>
-<p class="notice">막대는 하루 40g까지 초록색, 초과한 부분만 빨간색으로 표시합니다.</p></div>
+<div class="legend"><span><i class="dot" style="background:#39836e"></i>하루 40g 이하</span><span><i class="dot" style="background:#c94f45"></i>40g 초과분</span><span><i class="dot" style="background:#286bc4"></i>체중 (kg)</span></div>
+<p class="notice">막대는 알코올량(g), 파란 선은 체중(kg)입니다. 체중은 실제 기록한 날짜만 연결합니다.</p></div>
 <div class="card"><h2>주종별 순수 알코올량</h2><div id="typeBreakdown" class="muted">데이터가 없습니다.</div></div>
 </section>
 </main>
 <script>
-const KEY='sullog.entries.v1', FAV='sullog.favorites.v1';
+const KEY='sullog.entries.v1', FAV='sullog.favorites.v1', WEIGHT='sullog.weights.v1';
+function validWeights(x){return Object.fromEntries(Object.entries(x&&typeof x==='object'&&!Array.isArray(x)?x:{}).filter(([d,v])=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(v)&&v>0))}
+function loadWeights(){try{return validWeights(JSON.parse(localStorage.getItem(WEIGHT)||'{}'))}catch(e){return {}}}
+function renderWeight(){const d=document.getElementById('date').value,v=loadWeights()[d];document.getElementById('weight').value=v??'';document.getElementById('weightStatus').textContent=v===undefined?'선택 날짜의 체중 기록이 없습니다.':'저장된 체중: '+v+' kg'}
+function saveWeight(){const d=document.getElementById('date').value,v=Number(document.getElementById('weight').value);if(!d||!Number.isFinite(v)||v<=0){alert('날짜와 올바른 체중을 입력해 주세요.');return}const a=loadWeights();a[d]=v;localStorage.setItem(WEIGHT,JSON.stringify(a));renderWeight()}
+function deleteWeight(){const d=document.getElementById('date').value,a=loadWeights();if(!(d in a)||!confirm('선택 날짜의 체중을 삭제할까요?'))return;delete a[d];localStorage.setItem(WEIGHT,JSON.stringify(a));renderWeight()}
+
 const types=['소주','맥주','와인','위스키/브랜디','막걸리','사케','하이볼/칵테일','기타'];
 const presets={
 '소주':{name:'참이슬',abv:16.5,ml:50},
@@ -203,7 +210,7 @@ function renderRecent(){
 }
 function deleteEntry(id){if(!confirm('이 술 기록을 삭제할까요?'))return;save(normalizeEntries(load()).filter(e=>e.id!==id));renderDay();renderRecent();refreshFavorites();renderStats()}
 function exportJSON(){
- const data={app:'술로그',version:3,exportedAt:new Date().toISOString(),entries:normalizeEntries(load()),favorites:loadFavorites()};
+ const data={app:'술로그',version:5,weights:loadWeights(),exportedAt:new Date().toISOString(),entries:normalizeEntries(load()),favorites:loadFavorites()};
  download(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),'sullog-backup-'+today()+'.json');
 }
 function exportCSV(){
@@ -217,7 +224,7 @@ document.getElementById('importFile').addEventListener('change',async ev=>{
  const file=ev.target.files[0];if(!file)return;
  try{const data=JSON.parse(await file.text()),incoming=Array.isArray(data)?data:data.entries;if(!Array.isArray(incoming))throw Error();
  if(!confirm('현재 기록과 저장된 술 목록을 백업 파일 내용으로 교체할까요?'))return;
- save(normalizeEntries(incoming));if(data.favorites)saveFavorites(data.favorites);refreshFavorites();renderDay();renderRecent();renderStats();alert('백업을 복원했어요.');
+ save(normalizeEntries(incoming));if(data.favorites)saveFavorites(data.favorites);if(data.weights!==undefined)localStorage.setItem(WEIGHT,JSON.stringify(validWeights(data.weights)));renderWeight();refreshFavorites();renderDay();renderRecent();renderStats();alert('백업을 복원했어요.');
  }catch(e){alert('올바른 술로그 JSON 백업 파일이 아닙니다.')}finally{ev.target.value=''}
 });
 function renderStats(){
@@ -230,30 +237,32 @@ function renderStats(){
  document.getElementById('daysMetric').textContent=days+'일';
  document.getElementById('countMetric').textContent=entries.length+'건';
  document.getElementById('avgMetric').textContent=(days?total/days:0).toFixed(1)+'g';
- drawChart(Object.entries(byDate).sort((a,b)=>a[0].localeCompare(b[0])),Math.max(0,Number(document.getElementById('referenceLine').value)||0));
+ drawChart(Object.entries(byDate).sort((a,b)=>a[0].localeCompare(b[0])),Math.max(0,Number(document.getElementById('referenceLine').value)||0),Object.entries(loadWeights()).filter(([d])=>period==='all'||new Date(d+'T00:00:00')>=cutoff));
  const byType={};entries.forEach(e=>byType[e.drink.type]=(byType[e.drink.type]||0)+alcohol(e.drink));
  const sorted=Object.entries(byType).sort((a,b)=>b[1]-a[1]);
  document.getElementById('typeBreakdown').innerHTML=sorted.length?sorted.map(([k,v])=>`<div class="entry"><div class="entry-top"><span>${esc(k)}</span><b>${v.toFixed(1)}g</b></div><div style="height:7px;background:#edf1ed;border-radius:8px;margin-top:7px"><div style="height:7px;width:${total?Math.min(100,v/total*100):0}%;background:#39836e;border-radius:8px"></div></div></div>`).join(''):'데이터가 없습니다.';
 }
-function drawChart(data,threshold){
+function drawChart(data,threshold,weights=[]){
  const c=document.getElementById('chart'),ctx=c.getContext('2d'),w=c.width,h=c.height;ctx.clearRect(0,0,w,h);
- const pad={l:42,r:12,t:12,b:38},cw=w-pad.l-pad.r;
- const max=Math.max(10,threshold,...data.map(x=>x[1]))*1.15,ch=h-pad.t-pad.b;
- ctx.font='12px sans-serif';ctx.strokeStyle='#e1e8e2';ctx.fillStyle='#718078';ctx.lineWidth=1;
- for(let i=0;i<=4;i++){let y=pad.t+ch*i/4;ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();ctx.fillText((max*(1-i/4)).toFixed(0),4,y+4)}
- const ty=pad.t+ch-(threshold/max*ch);ctx.save();ctx.setLineDash([6,4]);ctx.strokeStyle='#39836e';ctx.beginPath();ctx.moveTo(pad.l,ty);ctx.lineTo(w-pad.r,ty);ctx.stroke();ctx.restore();
- if(!data.length){ctx.fillStyle='#718078';ctx.fillText('기록이 쌓이면 그래프가 표시됩니다.',pad.l+12,h/2);return}
- const step=cw/data.length,bw=Math.max(4,step*.55);
- data.forEach(([date,val],i)=>{
-  const x=pad.l+i*step+(step-bw)/2,green=Math.min(val,threshold),red=Math.max(0,val-threshold);
-  const gh=green/max*ch,rh=red/max*ch;
-  if(gh>0){ctx.fillStyle='#39836e';ctx.fillRect(x,pad.t+ch-gh,bw,gh)}
-  if(rh>0){ctx.fillStyle='#c94f45';ctx.fillRect(x,pad.t+ch-gh-rh,bw,rh)}
-  if(data.length<=12||i%Math.ceil(data.length/8)===0){ctx.fillStyle='#718078';ctx.save();ctx.translate(x+bw/2,h-7);ctx.rotate(-.35);ctx.textAlign='right';ctx.fillText(date.slice(5),0,0);ctx.restore()}
- });
+ const pad={l:42,r:48,t:24,b:38},cw=w-pad.l-pad.r,ch=h-pad.t-pad.b;
+ const max=Math.max(10,threshold,...data.map(x=>x[1]))*1.15;
+ const dates=[...new Set([...data,...weights].map(x=>x[0]))].sort();
+ const day=d=>Date.parse(d+'T00:00:00Z')/86400000;
+ const first=dates.length?day(dates[0]):0,last=dates.length?day(dates[dates.length-1]):0,span=last-first+1;
+ const x=d=>pad.l+(day(d)-first+.5)*cw/span;
+ const bw=Math.min(42,Math.max(1,cw/span*.6));
+ const vals=weights.map(x=>x[1]),lo=vals.length?Math.max(0,Math.floor(Math.min(...vals)-1)):0,hi=vals.length?Math.max(lo+2,Math.ceil(Math.max(...vals)+1)):1;
+ const wy=v=>pad.t+ch*(hi-v)/(hi-lo);
+ ctx.font='12px sans-serif';ctx.fillStyle='#718078';ctx.fillText('g',4,12);if(vals.length){ctx.fillStyle='#286bc4';ctx.fillText('kg',w-35,12)}
+ for(let i=0;i<=4;i++){let y=pad.t+ch*i/4;ctx.strokeStyle='#e1e8e2';ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();ctx.fillStyle='#718078';ctx.fillText((max*(1-i/4)).toFixed(0),4,y+4);if(vals.length){ctx.fillStyle='#286bc4';ctx.fillText((hi-(hi-lo)*i/4).toFixed(1),w-pad.r+5,y+4)}}
+ const ty=pad.t+ch-threshold/max*ch;ctx.save();ctx.setLineDash([6,4]);ctx.strokeStyle='#39836e';ctx.beginPath();ctx.moveTo(pad.l,ty);ctx.lineTo(w-pad.r,ty);ctx.stroke();ctx.restore();
+ if(!dates.length){ctx.fillStyle='#718078';ctx.fillText('기록이 쌓이면 그래프가 표시됩니다.',pad.l+12,h/2);return}
+ data.forEach(([d,v])=>{const gh=Math.min(v,threshold)/max*ch,rh=Math.max(0,v-threshold)/max*ch;ctx.fillStyle='#39836e';ctx.fillRect(x(d)-bw/2,pad.t+ch-gh,bw,gh);ctx.fillStyle='#c94f45';ctx.fillRect(x(d)-bw/2,pad.t+ch-gh-rh,bw,rh)});
+ const sorted=weights.slice().sort((a,b)=>a[0].localeCompare(b[0]));ctx.strokeStyle='#286bc4';ctx.lineWidth=2.5;ctx.beginPath();sorted.forEach(([d,v],i)=>i?ctx.lineTo(x(d),wy(v)):ctx.moveTo(x(d),wy(v)));ctx.stroke();ctx.fillStyle='#286bc4';sorted.forEach(([d,v])=>{ctx.beginPath();ctx.arc(x(d),wy(v),3.5,0,Math.PI*2);ctx.fill()});
+ let prev=-Infinity;dates.forEach((d,i)=>{if(x(d)-prev<48)return;prev=x(d);ctx.fillStyle='#718078';ctx.save();ctx.translate(x(d),h-7);ctx.rotate(-.35);ctx.textAlign='right';ctx.fillText(d.slice(5),0,0);ctx.restore()});
 }
 document.getElementById('date').value=today();
-document.getElementById('date').addEventListener('change',renderDay);
+document.getElementById('date').addEventListener('change',()=>{renderDay();renderWeight()});renderWeight();
 initTypes();refreshFavorites();updateDraft();renderDay();renderRecent();
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
 </script>
