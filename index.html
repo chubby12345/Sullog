@@ -34,6 +34,7 @@ canvas{width:100%;height:210px;display:block}.hidden{display:none!important}.act
 @media(max-width:420px){.drink-row{grid-template-columns:1fr 1fr}.drink-row .remove{width:100%}.grid{grid-template-columns:1fr 1fr}}
 .volume-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:5px}.volume-buttons button{border:1px solid var(--line);background:var(--soft);color:var(--green);border-radius:9px;min-height:44px;padding:6px 3px;font:inherit;font-size:13px;font-weight:650}.volume-buttons small{display:block;font-size:11px;font-weight:400}
 .favorite-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;max-height:260px;overflow-y:auto;color:var(--muted);font-size:12px}.favorite-buttons button{min-height:52px;text-align:left;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:var(--green);padding:8px;font:inherit;overflow-wrap:anywhere}.favorite-buttons strong,.favorite-buttons small{display:block}.favorite-buttons strong{font-size:14px}.favorite-buttons small{margin-top:3px;font-size:11px}
+.chart-tip{position:absolute;z-index:1;background:#183b35;color:white;border-radius:10px;padding:10px 12px;width:min(250px,95%);max-height:190px;overflow:auto;box-shadow:0 3px 12px #0003;font-size:12px;line-height:1.5;overflow-wrap:anywhere}.chart-tip strong{display:block;font-size:14px;padding-right:25px}.chart-tip button{float:right;border:0;background:transparent;color:white;font-size:20px;line-height:1;cursor:pointer}.chart-tip .tip-row{border-top:1px solid #ffffff30;padding-top:5px;margin-top:5px}.chart-tip small{color:#d4e7df;display:block}
 </style>
 </head>
 <body>
@@ -91,7 +92,7 @@ canvas{width:100%;height:210px;display:block}.hidden{display:none!important}.act
 <div class="card"><h2>알코올량 · 체중</h2><div class="tabs" id="groupTabs"><button class="tab active" onclick="setGroup('day',this)">일별</button><button class="tab" onclick="setGroup('week',this)">주별</button><button class="tab" onclick="setGroup('month',this)">월별</button></div><p id="groupInfo" class="notice"></p>
 <label for="referenceLine">하루 비교 기준 (g/일)</label><input id="referenceLine" type="number" min="0" step="1" value="40" onchange="renderStats()">
 <p class="notice">하루 40g은 과거 WHO 자료에서 남성의 저위험 음주 구간으로 인용된 수치를 참고선으로 사용합니다. 현재 WHO가 권고하는 안전 음주량이 아니며, 건강상 위험이 없다는 뜻도 아닙니다. 비교 기준은 필요에 따라 직접 바꿀 수 있습니다.</p>
-<canvas id="chart" width="600" height="240"></canvas>
+<div id="chartWrap" style="position:relative"><canvas id="chart" width="600" height="240" aria-label="알코올량과 체중 그래프"></canvas><div id="chartTip" class="chart-tip hidden" role="status"></div></div><p class="notice">막대를 터치하면 날짜별 음주 기록과 메모를 확인할 수 있습니다.</p>
 <div class="legend"><span><i class="dot" style="background:#39836e"></i>비교 기준 이하</span><span><i class="dot" style="background:#c94f45"></i>비교 기준 초과분</span><span><i class="dot" style="background:#286bc4"></i>체중 (kg)</span></div>
 <p class="notice">막대는 알코올량(g), 파란 선은 체중(kg)입니다. 체중은 기록한 기간만 연결합니다. 주별·월별 체중은 측정값 평균입니다.</p></div>
 <div class="card"><h2>주종별 순수 알코올량</h2><div id="typeBreakdown" class="muted">데이터가 없습니다.</div></div>
@@ -227,7 +228,26 @@ document.getElementById('importFile').addEventListener('change',async ev=>{
  save(normalizeEntries(incoming));if(data.favorites)saveFavorites(data.favorites);if(data.weights!==undefined)localStorage.setItem(WEIGHT,JSON.stringify(validWeights(data.weights)));renderWeight();refreshFavorites();renderDay();renderRecent();renderStats();alert('백업을 복원했어요.');
  }catch(e){alert('올바른 술로그 JSON 백업 파일이 아닙니다.')}finally{ev.target.value=''}
 });
-let chartGroup='day';
+let chartGroup='day',chartHits=[],chartEntries=[];
+function hideChartTip(){document.getElementById('chartTip').classList.add('hidden')}
+function showChartTip(hit){
+ const tip=document.getElementById('chartTip'),wrap=document.getElementById('chartWrap'),canvas=document.getElementById('chart');
+ tip.replaceChildren();
+ const close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','닫기');close.onclick=hideChartTip;tip.append(close);
+ const title=document.createElement('strong');let label=hit.d;
+ if(hit.group==='month')label=hit.d.slice(0,7);
+ if(hit.group==='week'){const end=new Date(hit.d+'T00:00:00Z');end.setUTCDate(end.getUTCDate()+6);label+=' ~ '+end.toISOString().slice(0,10)}
+ title.textContent=label;tip.append(title);
+ const total=document.createElement('div');total.textContent='순수 알코올량: '+hit.v.toFixed(1)+'g';tip.append(total);
+ const entries=chartEntries.filter(e=>groupDate(e.date,hit.group)===hit.d).sort((a,b)=>a.date.localeCompare(b.date)||String(a.createdAt||'').localeCompare(String(b.createdAt||'')));
+ entries.forEach(e=>{const row=document.createElement('div');row.className='tip-row';const name=document.createElement('div');name.textContent=(hit.group==='day'?'':e.date.slice(5)+' · ')+e.drink.name+' · '+alcohol(e.drink).toFixed(1)+'g';const memo=document.createElement('small');memo.textContent=e.memo||'메모 없음';row.append(name,memo);tip.append(row)});
+ tip.classList.remove('hidden');const scale=canvas.clientWidth/canvas.width;const left=Math.max(0,Math.min(wrap.clientWidth-tip.offsetWidth,hit.x*scale-tip.offsetWidth/2));tip.style.left=left+'px';tip.style.top=Math.max(0,Math.min(canvas.clientHeight-tip.offsetHeight,hit.y*canvas.clientHeight/canvas.height-tip.offsetHeight-6))+'px';
+}
+function chartPick(ev){const c=document.getElementById('chart'),r=c.getBoundingClientRect();if(!r.width||!r.height)return;const x=(ev.clientX-r.left)*c.width/r.width,y=(ev.clientY-r.top)*c.height/r.height;const hits=chartHits.filter(h=>Math.abs(x-h.x)<=Math.max(h.bw/2,10)&&y>=h.y-12&&y<=h.bottom+8).sort((a,b)=>Math.abs(x-a.x)-Math.abs(x-b.x));if(hits.length)showChartTip(hits[0]);else hideChartTip()}
+document.getElementById('chart').addEventListener('click',chartPick);
+document.getElementById('chart').addEventListener('pointermove',e=>{if(e.pointerType==='mouse')chartPick(e)});
+document.addEventListener('click',e=>{if(!document.getElementById('chartWrap').contains(e.target))hideChartTip()});
+
 function setGroup(g,b){chartGroup=g;document.querySelectorAll('#groupTabs .tab').forEach(t=>t.classList.toggle('active',t===b));renderStats()}
 function groupDate(d,g){const t=new Date(d+'T00:00:00Z');if(g==='week')t.setUTCDate(t.getUTCDate()-(t.getUTCDay()+6)%7);if(g==='month')t.setUTCDate(1);return t.toISOString().slice(0,10)}
 function groupDays(d,g){if(g==='week')return 7;if(g==='month'){const t=new Date(d+'T00:00:00Z');t.setUTCMonth(t.getUTCMonth()+1);t.setUTCDate(0);return t.getUTCDate()}return 1}
@@ -237,6 +257,7 @@ function renderStats(){
  const cutoff=new Date();cutoff.setHours(0,0,0,0);if(period!=='all')cutoff.setDate(cutoff.getDate()-Number(period)+1);
  const start=period==='all'?'':groupDate(cutoff.toLocaleDateString('sv-SE'),chartGroup);
  const entries=all.filter(e=>e.date>=start);
+ chartEntries=entries;hideChartTip();
  const byDate={};entries.forEach(e=>byDate[e.date]=(byDate[e.date]||0)+alcohol(e.drink));
  const total=entries.reduce((s,e)=>s+alcohol(e.drink),0),days=Object.keys(byDate).length;
  document.getElementById('totalMetric').textContent=total.toFixed(1)+'g';
@@ -251,7 +272,7 @@ function renderStats(){
  document.getElementById('typeBreakdown').innerHTML=sorted.length?sorted.map(([k,v])=>`<div class="entry"><div class="entry-top"><span>${esc(k)}</span><b>${v.toFixed(1)}g</b></div><div style="height:7px;background:#edf1ed;border-radius:8px;margin-top:7px"><div style="height:7px;width:${total?Math.min(100,v/total*100):0}%;background:#39836e;border-radius:8px"></div></div></div>`).join(''):'데이터가 없습니다.';
 }
 function drawChart(data,daily,weights=[],group="day"){
- const c=document.getElementById('chart'),ctx=c.getContext('2d'),w=c.width,h=c.height;ctx.clearRect(0,0,w,h);
+ const c=document.getElementById('chart'),ctx=c.getContext('2d'),w=c.width,h=c.height;chartHits=[];ctx.clearRect(0,0,w,h);
  const pad={l:42,r:48,t:24,b:38},cw=w-pad.l-pad.r,ch=h-pad.t-pad.b;
  const limit=d=>daily*groupDays(d,group);
  const dates=[...new Set([...data,...weights].map(x=>x[0]))].sort();
@@ -266,7 +287,7 @@ function drawChart(data,daily,weights=[],group="day"){
  for(let i=0;i<=4;i++){let y=pad.t+ch*i/4;ctx.strokeStyle='#e1e8e2';ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();ctx.fillStyle='#718078';ctx.fillText((max*(1-i/4)).toFixed(0),4,y+4);if(vals.length){ctx.fillStyle='#286bc4';ctx.fillText((hi-(hi-lo)*i/4).toFixed(1),w-pad.r+5,y+4)}}
  ctx.save();ctx.setLineDash([6,4]);ctx.strokeStyle='#39836e';if(group!=='month'){const ty=pad.t+ch-daily*(group==='week'?7:1)/max*ch;ctx.beginPath();ctx.moveTo(pad.l,ty);ctx.lineTo(w-pad.r,ty);ctx.stroke()}else{dates.forEach(d=>{const y=pad.t+ch-limit(d)/max*ch;ctx.beginPath();ctx.moveTo(x(d)-bw(d)/2,y);ctx.lineTo(x(d)+bw(d)/2,y);ctx.stroke()})}ctx.restore();
  if(!dates.length){ctx.fillStyle='#718078';ctx.fillText('기록이 쌓이면 그래프가 표시됩니다.',pad.l+12,h/2);return}
- data.forEach(([d,v])=>{const gh=Math.min(v,limit(d))/max*ch,rh=Math.max(0,v-limit(d))/max*ch;ctx.fillStyle='#39836e';ctx.fillRect(x(d)-bw(d)/2,pad.t+ch-gh,bw(d),gh);ctx.fillStyle='#c94f45';ctx.fillRect(x(d)-bw(d)/2,pad.t+ch-gh-rh,bw(d),rh)});
+ data.forEach(([d,v])=>{chartHits.push({d,v,group,x:x(d),bw:bw(d),y:pad.t+ch-v/max*ch,bottom:pad.t+ch});const gh=Math.min(v,limit(d))/max*ch,rh=Math.max(0,v-limit(d))/max*ch;ctx.fillStyle='#39836e';ctx.fillRect(x(d)-bw(d)/2,pad.t+ch-gh,bw(d),gh);ctx.fillStyle='#c94f45';ctx.fillRect(x(d)-bw(d)/2,pad.t+ch-gh-rh,bw(d),rh)});
  const sorted=weights.slice().sort((a,b)=>a[0].localeCompare(b[0]));ctx.strokeStyle='#286bc4';ctx.lineWidth=2.5;ctx.beginPath();sorted.forEach(([d,v],i)=>i?ctx.lineTo(x(d),wy(v)):ctx.moveTo(x(d),wy(v)));ctx.stroke();ctx.fillStyle='#286bc4';sorted.forEach(([d,v])=>{ctx.beginPath();ctx.arc(x(d),wy(v),3.5,0,Math.PI*2);ctx.fill()});
  let prev=-Infinity;dates.forEach((d,i)=>{if(x(d)-prev<48)return;prev=x(d);ctx.fillStyle='#718078';ctx.save();ctx.translate(x(d),h-7);ctx.rotate(-.35);ctx.textAlign='right';ctx.fillText(group==="month"?d.slice(0,7):d.slice(5),0,0);ctx.restore()});
 }
